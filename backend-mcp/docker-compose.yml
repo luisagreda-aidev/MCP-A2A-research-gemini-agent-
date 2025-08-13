@@ -1,0 +1,119 @@
+# Docker Compose para Research Agent MCP Server
+version: '3.8'
+
+services:
+  # Servidor MCP con transporte STDIO (para Claude Desktop, etc.)
+  research-agent-stdio:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: research-agent-stdio
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - MCP_TRANSPORT=stdio
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - ENABLE_DEBUG=${ENABLE_DEBUG:-false}
+      - NUMBER_OF_INITIAL_QUERIES=${NUMBER_OF_INITIAL_QUERIES:-3}
+      - MAX_RESEARCH_LOOPS=${MAX_RESEARCH_LOOPS:-2}
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+    networks:
+      - research-network
+
+  # Servidor MCP con transporte HTTP (para clientes web)
+  research-agent-http:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: research-agent-http
+    ports:
+      - "${MCP_PORT:-8000}:8000"
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - MCP_TRANSPORT=http
+      - MCP_HOST=0.0.0.0
+      - MCP_PORT=8000
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - ENABLE_DEBUG=${ENABLE_DEBUG:-false}
+      - NUMBER_OF_INITIAL_QUERIES=${NUMBER_OF_INITIAL_QUERIES:-3}
+      - MAX_RESEARCH_LOOPS=${MAX_RESEARCH_LOOPS:-2}
+      - ENABLE_METRICS=${ENABLE_METRICS:-true}
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - research-network
+
+  # Servidor de desarrollo con hot-reload
+  research-agent-dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: base
+    container_name: research-agent-dev
+    ports:
+      - "${DEV_PORT:-8001}:8000"
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - MCP_TRANSPORT=http
+      - MCP_HOST=0.0.0.0
+      - MCP_PORT=8000
+      - LOG_LEVEL=DEBUG
+      - ENABLE_DEBUG=true
+      - NUMBER_OF_INITIAL_QUERIES=${NUMBER_OF_INITIAL_QUERIES:-3}
+      - MAX_RESEARCH_LOOPS=${MAX_RESEARCH_LOOPS:-2}
+    volumes:
+      - ./src:/app/src
+      - ./logs:/app/logs
+      - ./data:/app/data
+    command: ["uv", "run", "--reload", "src/mcp_server.py"]
+    restart: unless-stopped
+    networks:
+      - research-network
+
+  # Servidor de métricas (opcional)
+  research-agent-metrics:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: research-agent-metrics
+    ports:
+      - "${METRICS_PORT:-9090}:9090"
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - MCP_TRANSPORT=http
+      - MCP_HOST=0.0.0.0
+      - MCP_PORT=9090
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - ENABLE_METRICS=true
+      - METRICS_ONLY=true
+    volumes:
+      - ./logs:/app/logs
+      - ./data:/app/data
+    restart: unless-stopped
+    networks:
+      - research-network
+    profiles:
+      - metrics
+
+volumes:
+  logs:
+    driver: local
+  data:
+    driver: local
+
+networks:
+  research-network:
+    driver: bridge
+    name: research-agent-network
